@@ -3,26 +3,25 @@
  * the page's own logged-in session. The scan lives here (not in the popup) so
  * it keeps running even if the popup closes.
  *
+ * Source is ESM (imports shared libs). The shipped content script is the
+ * bundled IIFE at content.bundle.js (see scripts/build-content.mjs).
+ *
  * Loaded both via the manifest and, as a fallback, programmatically from the
  * popup. The versioned guard lets a newer extension load replace a stale
  * listener left behind after chrome://extensions → Reload (the Instagram tab
  * is not always refreshed).
  */
-(() => {
-  const CONTENT_VERSION = 5;
-  if (window.__iuContentVersion >= CONTENT_VERSION) return;
+import * as api from '../lib/ig-api.js';
+import * as compare from '../lib/compare.js';
+import { isExtensionSender } from '../lib/bridge-security.js';
+
+const CONTENT_VERSION = 6;
+if (!(window.__iuContentVersion >= CONTENT_VERSION)) {
   window.__iuContentVersion = CONTENT_VERSION;
   window.__instaUnfollowersLoaded = true;
 
-  // Library modules are proper ES modules (listed in web_accessible_resources)
-  // so the same files are unit-tested in Node.
-  const libReady = (async () => {
-    const [api, compare] = await Promise.all([
-      import(chrome.runtime.getURL('src/lib/ig-api.js')),
-      import(chrome.runtime.getURL('src/lib/compare.js')),
-    ]);
-    return { api, compare };
-  })();
+  const bridgeAuth = crypto.randomUUID();
+  let pageBridgeReady = false;
 
   const idleState = () => ({
     status: 'idle', // idle | scanning | done | error
@@ -55,7 +54,7 @@
 
   const HISTORY_LIMIT = 120;
 
-  async function saveScan(scan, compare) {
+  async function saveScan(scan) {
     const { scans = {}, histories = {}, unfollowed = {}, removedFans = {}, followedBack = {} } =
       await chrome.storage.local.get(['scans', 'histories', 'unfollowed', 'removedFans', 'followedBack']);
     scan.diff = compare.diffScans(scans[scan.userId] ?? null, scan);
@@ -85,23 +84,7 @@
     });
   }
 
-  function writeHeaders(api) {
-    const headers = {
-      'x-ig-app-id': api.IG_APP_ID,
-      'x-asbd-id': api.IG_ASBD_ID,
-      'x-requested-with': 'XMLHttpRequest',
-      accept: 'application/json',
-    };
-    const csrf = api.getCookie('csrftoken');
-    if (csrf) headers['x-csrftoken'] = csrf;
-    const claim = getWwwClaim();
-    if (claim) headers['x-ig-www-claim'] = claim;
-    headers['x-instagram-ajax'] = getRolloutHash();
-    return headers;
-  }
-
   async function setFollow(pk, follow, username) {
-    const { api } = await libReady;
     if (!api.getCookie('ds_user_id')) {
       return { ok: false, error: 'You are not logged in to Instagram in this tab.' };
     }
@@ -109,7 +92,7 @@
       return { ok: false, error: 'Missing account id — rescan and try again.' };
     }
     try {
-      const result = await pageWorldFriendship(follow ? 'follow' : 'unfollow', pk, writeHeaders(api), username);
+      const result = await pageWorldFriendship(follow ? 'follow' : 'unfollow', pk, username);
       if (!result?.ok) return { ok: false, error: result?.error ?? 'Instagram rejected the request.' };
       return { ok: true, following: result.following };
     } catch (err) {
@@ -118,7 +101,6 @@
   }
 
   async function removeFan(pk) {
-    const { api } = await libReady;
     if (!api.getCookie('ds_user_id')) {
       return { ok: false, error: 'You are not logged in to Instagram in this tab.' };
     }
@@ -126,7 +108,7 @@
       return { ok: false, error: 'Missing account id — rescan and try again.' };
     }
     try {
-      const result = await pageWorldFriendship('remove', pk, writeHeaders(api));
+      const result = await pageWorldFriendship('remove', pk);
       if (!result?.ok) return { ok: false, error: result?.error ?? 'Instagram rejected the request.' };
       return { ok: true };
     } catch (err) {
@@ -134,33 +116,8 @@
     }
   }
 
-  function getWwwClaim() {
-    try {
-      return window.sessionStorage.getItem('www-claim-v2') || window.localStorage.getItem('www-claim-v2');
-    } catch {
-      return null;
-    }
-  }
-
-  function getRolloutHash() {
-    try {
-      const nodes = document.querySelectorAll('script[type="application/json"]');
-      for (const node of nodes) {
-        const text = node.textContent;
-        if (!text || !text.includes('rollout_hash')) continue;
-        const found = text.match(/"rollout_hash"\s*:\s*"([^"]+)"/);
-        if (found) return found[1];
-      }
-    } catch {
-      // DOM shape varies; the MAIN-world bridge also fills this header.
-    }
-    return '1';
-  }
-
-  let pageBridgeReady = false;
-
   function postToPage(payload) {
-    window.postMessage(payload, window.location.origin);
+    window.postMessage({ ...payload, auth: bridgeAuth }, window.location.origin);
   }
 
   function pingPageBridge(timeoutMs) {
@@ -172,27 +129,32 @@
       }, timeoutMs);
       function onMessage(event) {
         if (event.source !== window) return;
-        if (event.data?.type !== 'IU_PAGE_PONG_V2' || event.data?.id !== id) return;
+        if (event.data?.type !== 'IU_PAGE_PONG_V6' || event.data?.id !== id) return;
         clearTimeout(timer);
         window.removeEventListener('message', onMessage);
-        resolve(Number(event.data.version) >= 5);
+        resolve(Number(event.data.version) >= 6);
       }
       window.addEventListener('message', onMessage);
-      postToPage({ type: 'IU_PAGE_PING_V2', id });
+      postToPage({ type: 'IU_PAGE_PING_V6', id });
     });
+  }
+
+  async function installPageBridge() {
+    try {
+      await chrome.runtime.sendMessage({ type: 'IU_INSTALL_PAGE_BRIDGE', auth: bridgeAuth });
+    } catch {
+      // Service worker may still inject after waking; ping again below.
+    }
   }
 
   async function ensurePageBridge() {
     if (pageBridgeReady) return;
+    await installPageBridge();
     if (await pingPageBridge(250)) {
       pageBridgeReady = true;
       return;
     }
-    try {
-      await chrome.runtime.sendMessage({ type: 'IU_INJECT_PAGE_BRIDGE' });
-    } catch {
-      // Service worker may still inject after waking; ping again below.
-    }
+    await installPageBridge();
     if (await pingPageBridge(1500)) {
       pageBridgeReady = true;
       return;
@@ -200,7 +162,7 @@
     throw new Error('Could not reach Instagram in this tab. Reload the instagram.com tab and try again.');
   }
 
-  async function pageWorldFriendship(action, targetId, headers, username) {
+  async function pageWorldFriendship(action, targetId, username) {
     await ensurePageBridge();
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
@@ -211,25 +173,23 @@
       function onMessage(event) {
         if (event.source !== window) return;
         const data = event.data;
-        if (!data || data.type !== 'IU_PAGE_FRIENDSHIP_RESULT_V5' || data.id !== id) return;
+        if (!data || data.type !== 'IU_PAGE_FRIENDSHIP_RESULT_V6' || data.id !== id) return;
         clearTimeout(timer);
         window.removeEventListener('message', onMessage);
         resolve(data);
       }
       window.addEventListener('message', onMessage);
       postToPage({
-        type: 'IU_PAGE_FRIENDSHIP_V5',
+        type: 'IU_PAGE_FRIENDSHIP_V6',
         id,
         action,
         targetId: String(targetId || ''),
         username: String(username || ''),
-        headers: headers || {},
       });
     });
   }
 
-  async function runScan(source = 'manual') {
-    const { api, compare } = await libReady;
+  async function runScan() {
     cancelRequested = false;
 
     const userId = api.getCookie('ds_user_id');
@@ -282,7 +242,7 @@
         unfollowers,
         fans,
       };
-      await saveScan(scan, compare);
+      await saveScan(scan);
       setState({
         status: 'done',
         phase: null,
@@ -300,7 +260,7 @@
       chrome.runtime
         .sendMessage({
           type: 'IU_SCAN_COMPLETE',
-          source,
+          source: 'manual',
           userId,
           unfollowerCount: unfollowers.length,
           newUnfollowerCount: scan.diff?.newUnfollowers.length ?? 0,
@@ -316,27 +276,22 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!isExtensionSender(sender, chrome.runtime.id)) return;
     switch (message?.type) {
       case 'IU_GET_STATE_V5':
-        libReady
-          .then(({ api }) =>
-            sendResponse({
-              ok: true,
-              state,
-              userId: api.getCookie('ds_user_id'),
-              version: CONTENT_VERSION,
-            })
-          )
-          .catch(() =>
-            sendResponse({ ok: false, error: 'Extension failed to initialise on this page. Reload the tab.' })
-          );
-        return true; // keep the message channel open for the async response
+        sendResponse({
+          ok: true,
+          state,
+          userId: api.getCookie('ds_user_id'),
+          version: CONTENT_VERSION,
+        });
+        return false;
       case 'IU_START_SCAN_V5':
         if (state.status === 'scanning') {
           sendResponse({ ok: false, error: 'A scan is already running.' });
         } else {
-          runScan(message.source === 'daily' ? 'daily' : 'manual');
+          runScan();
           sendResponse({ ok: true });
         }
         return false;
@@ -361,4 +316,4 @@
   // scan was running here before a reload, it died — the badge must not stay
   // stuck on the scanning indicator.
   chrome.runtime.sendMessage({ type: 'IU_CONTENT_READY' })?.catch?.(() => {});
-})();
+}

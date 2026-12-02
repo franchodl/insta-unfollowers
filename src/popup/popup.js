@@ -9,7 +9,6 @@ import { filterUsers, toCsv, formatSyncSummary } from '../lib/compare.js';
 const $ = (id) => document.getElementById(id);
 const VIEWS = ['loading', 'no-tab', 'empty', 'scanning', 'error', 'results', 'settings'];
 const RENDER_CHUNK = 200;
-const DEFAULT_SETTINGS = { dailySync: false, notifyResults: true };
 
 const state = {
   tabId: null, // Instagram tab we talk to, or null when none is open
@@ -22,7 +21,6 @@ const state = {
   removedFanSet: new Set(), // pks removed as followers from the Fans tab since the last scan
   followedBackSet: new Set(), // pks followed from the Fans tab since the last scan
   newUnfollowerPks: new Set(), // pks that are new since the previous scan
-  settings: { ...DEFAULT_SETTINGS },
   inSettings: false,
   activeTab: 'unfollowers',
   query: '',
@@ -74,6 +72,13 @@ function wireEvents() {
   $('btn-export').addEventListener('click', exportCsv);
   $('tab-unfollowers').addEventListener('click', () => switchTab('unfollowers'));
   $('tab-fans').addEventListener('click', () => switchTab('fans'));
+  document.querySelector('.tabs')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next = state.activeTab === 'unfollowers' ? 'fans' : 'unfollowers';
+    switchTab(next);
+    $(`tab-${next}`).focus();
+  });
   $('search').addEventListener('input', (e) => {
     state.query = e.target.value;
     state.renderLimit = RENDER_CHUNK;
@@ -93,8 +98,6 @@ function wireEvents() {
     state.inSettings = false;
     route();
   });
-  $('opt-daily-sync').addEventListener('change', (e) => saveSetting('dailySync', e.target.checked));
-  $('opt-notify').addEventListener('change', (e) => saveSetting('notifyResults', e.target.checked));
   $('btn-clear-data').addEventListener('click', clearAllData);
 }
 
@@ -115,7 +118,10 @@ async function injectPageScripts(tabId) {
     files: ['src/content/page-bridge.js'],
     world: 'MAIN',
   });
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/content.js'] });
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ['src/content/content.bundle.js'],
+  });
 }
 
 async function getContentState(tabId) {
@@ -150,6 +156,7 @@ async function sendToTab(message) {
 }
 
 function onRuntimeMessage(message, sender) {
+  if (sender?.id !== chrome.runtime.id) return;
   if (message?.type !== 'IU_STATE_CHANGED') return;
   if (sender?.tab?.id !== undefined && state.tabId !== null && sender.tab.id !== state.tabId) return;
   state.content = message.state;
@@ -174,7 +181,6 @@ async function reloadStoredData() {
     unfollowed = {},
     removedFans = {},
     followedBack = {},
-    settings = {},
   } = await chrome.storage.local.get([
     'scans',
     'lastScanUserId',
@@ -182,7 +188,6 @@ async function reloadStoredData() {
     'unfollowed',
     'removedFans',
     'followedBack',
-    'settings',
   ]);
   const uid = state.userId ?? lastScanUserId;
   state.scan = uid !== null && uid !== undefined ? (scans[uid] ?? null) : null;
@@ -191,12 +196,9 @@ async function reloadStoredData() {
   state.removedFanSet = new Set(state.scan ? (removedFans[state.scan.userId] ?? []) : []);
   state.followedBackSet = new Set(state.scan ? (followedBack[state.scan.userId] ?? []) : []);
   state.newUnfollowerPks = new Set((state.scan?.diff?.newUnfollowers ?? []).map((u) => u.pk));
-  state.settings = { ...DEFAULT_SETTINGS, ...settings };
-}
 
-async function saveSetting(key, value) {
-  state.settings[key] = value;
-  await chrome.storage.local.set({ settings: state.settings });
+  // Drop stale keys left by older builds that had daily sync / notify settings.
+  await chrome.storage.local.remove(['settings', 'lastDailyAttempt']);
 }
 
 async function toggleIgnore(pk) {
@@ -319,12 +321,15 @@ function updateBar(kind, progress) {
   const label = $(`${kind}-count`);
   const fetched = progress?.fetched ?? 0;
   const total = progress?.total ?? null;
+  bar.setAttribute('aria-valuenow', String(fetched));
   if (total) {
     bar.classList.remove('indeterminate');
     bar.style.width = `${Math.min(100, (fetched / total) * 100)}%`;
+    bar.setAttribute('aria-valuemax', String(total));
     label.textContent = `${fetched.toLocaleString()} / ${total.toLocaleString()}`;
   } else {
     bar.classList.add('indeterminate');
+    bar.removeAttribute('aria-valuemax');
     label.textContent = fetched ? fetched.toLocaleString() : '';
   }
 }
@@ -367,8 +372,6 @@ function renderDiffBanner(scan) {
 
 function renderSettings() {
   showView('settings');
-  $('opt-daily-sync').checked = Boolean(state.settings.dailySync);
-  $('opt-notify').checked = Boolean(state.settings.notifyResults);
 }
 
 let clearArmedTimer = null;
@@ -442,8 +445,15 @@ function listFor(tab) {
 }
 
 function renderTabs() {
-  $('tab-unfollowers').classList.toggle('active', state.activeTab === 'unfollowers');
-  $('tab-fans').classList.toggle('active', state.activeTab === 'fans');
+  const unf = $('tab-unfollowers');
+  const fans = $('tab-fans');
+  const onUnf = state.activeTab === 'unfollowers';
+  unf.classList.toggle('active', onUnf);
+  fans.classList.toggle('active', !onUnf);
+  unf.setAttribute('aria-selected', onUnf ? 'true' : 'false');
+  fans.setAttribute('aria-selected', onUnf ? 'false' : 'true');
+  unf.tabIndex = onUnf ? 0 : -1;
+  fans.tabIndex = onUnf ? -1 : 0;
   $('count-unfollowers').textContent = String(
     listFor('unfollowers').filter((u) => !state.whitelist.has(u.pk) && !state.unfollowedSet.has(u.pk)).length
   );

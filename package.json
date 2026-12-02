@@ -1,12 +1,14 @@
 {
   "name": "insta-unfollowers",
-  "version": "1.0.0",
+  "version": "1.0.8",
   "description": "Chrome extension that shows Instagram accounts you follow that don't follow you back.",
   "type": "module",
   "scripts": {
+    "build": "node scripts/build-content.mjs",
+    "pretest": "npm run build",
     "test": "node --test \"tests/*.test.mjs\"",
     "icons": "python3 scripts/generate-icons.py icons",
-    "package": "scripts/package.sh"
+    "package": "npm run build && bash scripts/package.sh"
   },
   "engines": {
     "node": ">=20"
@@ -16,5 +18,8 @@
     "type": "git",
     "url": "https://github.com/franchodl/insta-unfollowers.git"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
 }

@@ -41,13 +41,13 @@
       <button id="btn-scan" class="btn btn-primary">Scan my account</button>
     </section>
 
-    <section id="view-scanning" class="view" hidden>
+    <section id="view-scanning" class="view" hidden aria-busy="true">
       <h2 id="scan-phase">Scanning&hellip;</h2>
       <div class="progress-group">
-        <label>Following <span id="following-count" class="progress-count"></span></label>
-        <div class="bar"><div id="bar-following" class="bar-fill"></div></div>
-        <label>Followers <span id="followers-count" class="progress-count"></span></label>
-        <div class="bar"><div id="bar-followers" class="bar-fill"></div></div>
+        <label id="label-following" for="bar-following">Following <span id="following-count" class="progress-count"></span></label>
+        <div class="bar"><div id="bar-following" class="bar-fill" role="progressbar" aria-labelledby="label-following" aria-valuemin="0" aria-valuenow="0"></div></div>
+        <label id="label-followers" for="bar-followers">Followers <span id="followers-count" class="progress-count"></span></label>
+        <div class="bar"><div id="bar-followers" class="bar-fill" role="progressbar" aria-labelledby="label-followers" aria-valuemin="0" aria-valuenow="0"></div></div>
       </div>
       <p class="muted" id="scan-note"></p>
       <button id="btn-cancel" class="btn btn-secondary">Cancel</button>
@@ -62,22 +62,6 @@
 
     <section id="view-settings" class="view" hidden>
       <h2 class="settings-title">Settings</h2>
-      <label class="setting">
-        <input type="checkbox" id="opt-daily-sync">
-        <span class="setting-text">
-          <strong>Daily sync</strong>
-          <span>Once a day while Chrome is open, rescan automatically — using your open
-          Instagram tab, or briefly opening one in the background.</span>
-        </span>
-      </label>
-      <label class="setting">
-        <input type="checkbox" id="opt-notify">
-        <span class="setting-text">
-          <strong>Notify results</strong>
-          <span>After a background sync, show a system notification with your totals and
-          what changed since the last sync.</span>
-        </span>
-      </label>
       <div class="settings-actions">
         <button id="btn-clear-data" class="btn btn-secondary">Delete all stored data</button>
         <button id="btn-settings-back" class="btn btn-primary">Back</button>
@@ -87,16 +71,17 @@
     <section id="view-results" class="view view-results" hidden>
       <div id="summary" class="summary"></div>
       <p id="diff-banner" class="diff-banner" hidden></p>
-      <div class="tabs">
-        <button id="tab-unfollowers" class="tab active">
+      <div class="tabs" role="tablist" aria-label="Result lists">
+        <button id="tab-unfollowers" class="tab active" role="tab" aria-selected="true" aria-controls="list">
           Don&rsquo;t follow back <span id="count-unfollowers" class="pill"></span>
         </button>
-        <button id="tab-fans" class="tab">
+        <button id="tab-fans" class="tab" role="tab" aria-selected="false" aria-controls="list">
           Fans <span id="count-fans" class="pill"></span>
         </button>
       </div>
-      <input id="search" type="search" placeholder="Filter by name or username&hellip;" autocomplete="off">
-      <div id="list" class="list"></div>
+      <label class="sr-only" for="search">Filter by name or username</label>
+      <input id="search" type="search" placeholder="Filter by name or username&hellip;" autocomplete="off" aria-label="Filter by name or username">
+      <div id="list" class="list" role="tabpanel"></div>
       <div class="results-footer">
         <label class="toggle"><input type="checkbox" id="show-ignored"> Show ignored</label>
         <div class="spacer"></div>
@@ -107,7 +92,7 @@
   </main>
 
   <footer class="app-footer">Local only &mdash; no data leaves your browser</footer>
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 
   <script type="module" src="popup.js"></script>
 </body>

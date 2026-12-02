@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Insta Unfollowers</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0 auto;
+      max-width: 42rem;
+      padding: 2rem 1.25rem 4rem;
+      font-family: Georgia, "Times New Roman", serif;
+      line-height: 1.55;
+    }
+    h1, h2 { font-family: system-ui, sans-serif; line-height: 1.25; }
+    h1 { font-size: 1.75rem; }
+    h2 { font-size: 1.15rem; margin-top: 1.75rem; }
+    .meta { color: #666; font-family: system-ui, sans-serif; font-size: 0.9rem; }
+    a { color: #c13584; }
+  </style>
+</head>
+<body>
+  <h1>Privacy Policy</h1>
+  <p class="meta">Insta Unfollowers Chrome extension<br>Effective date: 1 December 2026</p>
+
+  <p>
+    Insta Unfollowers (“the extension”) helps you see which Instagram accounts
+    you follow that do not follow you back, and which accounts follow you that
+    you do not follow. It runs entirely in your browser using the Instagram
+    session you are already logged into.
+  </p>
+
+  <h2>What data is stored</h2>
+  <p>The extension stores the following locally in Chrome’s
+    <code>chrome.storage.local</code> on your device:</p>
+  <ul>
+    <li>Your Instagram user id and username (from the page session)</li>
+    <li>Lists of accounts you follow / that follow you (ids, usernames, display names, profile image URLs)</li>
+    <li>Computed “don’t follow back” and “fans” lists, ignore/whitelist choices, and recent scan history summaries</li>
+    <li>Accounts you unfollowed, followed, or removed as a follower from the extension UI since the last scan</li>
+  </ul>
+  <p>
+    The extension does <strong>not</strong> store your Instagram password or
+    long-lived session tokens. It only uses cookies already available to
+    scripts on <code>instagram.com</code> (such as <code>ds_user_id</code> and
+    <code>csrftoken</code>) at request time.
+  </p>
+
+  <h2>Why this data is stored</h2>
+  <p>
+    Data is stored solely to show scan results in the popup, track changes
+    between scans, honour your ignore list, and remember one-click actions
+    until the next scan. There is no advertising, analytics, or profiling use.
+  </p>
+
+  <h2>Where data goes</h2>
+  <p>
+    No scan results or account lists are uploaded to our servers—or any
+    third-party server. Network requests made by the extension go only to
+    Instagram (<code>www.instagram.com</code>) and Instagram/Facebook image
+    CDNs for profile pictures. Those requests use your existing logged-in
+    Instagram session in the browser.
+  </p>
+
+  <h2>Retention and deletion</h2>
+  <p>
+    Data remains on your device until you delete it or uninstall the extension.
+    Open the extension popup → Settings → <strong>Delete all stored data</strong>
+    to clear local storage immediately. Uninstalling the extension also removes
+    its local storage.
+  </p>
+
+  <h2>Permissions</h2>
+  <p>
+    The extension requests storage (including unlimited storage for large
+    follow graphs), scripting (to run on your Instagram tab), and host access
+    limited to Instagram and its image CDNs. See
+    <a href="https://github.com/franchodl/insta-unfollowers/blob/main/PERMISSIONS.md">PERMISSIONS.md</a>
+    in the project repository for justifications suitable for the Chrome Web Store.
+  </p>
+
+  <h2>Contact</h2>
+  <p>
+    Questions about this policy: open an issue on
+    <a href="https://github.com/franchodl/insta-unfollowers">github.com/franchodl/insta-unfollowers</a>.
+  </p>
+</body>
+</html>

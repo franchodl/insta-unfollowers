@@ -15,25 +15,26 @@ Everything runs **100% locally in your browser**, using the Instagram tab you ar
 - 🚫 **"Don't follow back" list** with profile picture, username, and a one-click **Unfollow** button — the row fades out and drops off the list once the unfollow succeeds
 - 💜 **Fans tab** — people who follow you that you don't follow back, with **Follow** and **Remove** (each fades the row out)
 - 📈 **Change tracking** — every scan is diffed against the previous one, so new unfollowers are badged **NEW** and a banner tells you how many you gained since last time
-- ⏰ **Daily sync** (opt-in) — once a day while Chrome is open, rescan automatically and get a **system notification** summarising your totals and what changed
-- 🍞 **Result toast/notification** after every scan: followers, following, don't-follow-back and fans counts, with the change since the last sync
+- 🍞 **Result toast** after every scan: followers, following, don't-follow-back and fans counts, with the change since the last scan
 - 🔎 **Search/filter** results by username or full name
 - 🙈 **Ignore list** — hide accounts you never expect a follow-back from (celebrities, brands…)
 - 📁 **CSV export** of any list (with spreadsheet formula-injection protection)
 - 🔔 **Toolbar badge** with your unfollower count after each scan
-- 🗑️ **One-click delete** of all locally stored data
+- 🗑️ **One-click delete** of all locally stored data (Settings)
 - 🌙 Automatic dark mode
 - 🐢 **Polite scanning**: randomized human-like delays between requests and exponential backoff when Instagram rate-limits
+- ✋ **Button-only** — scans never start on a timer, on Chrome startup, or in the background; only **Scan** / **Rescan** / **Try again**
 
 ## Install (Developer mode)
 
 1. Download or clone this repository.
 2. Open Chrome and go to `chrome://extensions`.
 3. Turn on **Developer mode** (top-right toggle).
-4. Click **Load unpacked** and select this project's folder (the one containing `manifest.json`).
-5. Pin **Insta Unfollowers** to your toolbar.
+4. Run `npm install` then `npm run build` (bundles the content script).
+5. Click **Load unpacked** and select this project's folder (the one containing `manifest.json`).
+6. Pin **Insta Unfollowers** to your toolbar.
 
-To build a Web Store-ready zip instead: `./scripts/package.sh` (output in `dist/`).
+To build a Web Store-ready zip for **manual** upload: `npm run package` (output in `dist/`). See [`store/README.md`](store/README.md) for the release checklist.
 
 ## Usage
 
@@ -57,14 +58,9 @@ Each row in the **Fans** tab has **Follow** and **Remove**:
 
 On success the row fades out and stays gone until your next scan. One click, one request — no bulk actions.
 
-### Daily sync & notifications (opt-in)
+### Settings
 
-Open **⚙️ Settings** to enable:
-
-- **Daily sync** — once per day, while Chrome is running, the extension rescans automatically. It reuses an open Instagram tab if you have one, otherwise it briefly opens one in the background. **Off by default.**
-- **Notify results** — after a background sync, show a desktop notification with your totals and what changed (e.g. new unfollowers) since the last sync. On by default, but only ever fires when a sync runs in the background.
-
-You can also **delete all stored data** from the settings panel.
+Open **⚙️ Settings** to **delete all stored data**. There is no scheduled or background sync — every scan starts from a button click.
 
 ## How it works
 
@@ -80,13 +76,15 @@ popup (UI)  ──messages──▶  content script (runs on instagram.com)
 - The two lists are compared by user id; results land in `chrome.storage.local` only.
 - Each scan is diffed against the previous one for the same account, and a rolling history of per-scan snapshots is kept locally for change tracking.
 - The **Unfollow**, **Follow**, and **Remove** buttons call `friendships/destroy`, `friendships/create`, and `friendships/remove_follower` for a single account per click — never in bulk.
-- **Daily sync** is driven by a `chrome.alarms` timer in the service worker; it only runs if you turned it on, at most once per ~20h, and posts results via `chrome.notifications`.
+- Scans are **user-initiated only** (popup buttons). The service worker never schedules scans, opens Instagram tabs, or fires system notifications.
 
 ## Privacy
 
+Full policy: [`privacy.html`](privacy.html) (host publicly for the Chrome Web Store privacy URL, e.g. via GitHub Pages). Permission justifications: [`PERMISSIONS.md`](PERMISSIONS.md).
+
 - **No data ever leaves your browser.** The only network requests made are to `www.instagram.com` and Instagram's image CDNs (profile pictures), from your own session.
 - The extension never reads your password or session token; it only checks the non-sensitive `ds_user_id` / `csrftoken` cookies that instagram.com exposes to every script on its own page.
-- Permissions used: `storage`/`unlimitedStorage` (cache results locally), `scripting` (inject the scanner into your Instagram tab if needed), `alarms` (schedule the optional daily sync), `notifications` (show the opt-in result notification), host access to `https://www.instagram.com/*`, and Instagram CDN hosts so profile pictures can load in the popup.
+- Permissions used: `storage`/`unlimitedStorage` (cache results locally), `scripting` (inject the scanner / friendship bridge into your Instagram tab if needed), host access to `https://www.instagram.com/*`, and Instagram CDN hosts so profile pictures can load in the popup.
 
 ## Troubleshooting
 
@@ -104,22 +102,25 @@ popup (UI)  ──messages──▶  content script (runs on instagram.com)
 ```
 insta-unfollowers/
 ├── manifest.json               # Manifest V3
+├── privacy.html                # Hosted privacy policy (CWS)
 ├── icons/                      # generated by scripts/generate-icons.py
 ├── src/
-│   ├── lib/
-│   │   ├── ig-api.js           # Instagram API client (pagination, retry/backoff) — pure ESM
-│   │   └── compare.js          # list comparison, filtering, CSV — pure ESM
-│   ├── content/content.js      # scan runner, lives in the instagram.com tab
+│   ├── lib/                    # pure ESM (ig-api, compare, bridge-security)
+│   ├── content/
+│   │   ├── content.js          # ESM source (scan runner)
+│   │   ├── content.bundle.js   # built IIFE loaded by Chrome
+│   │   └── page-bridge.js      # MAIN-world friendship bridge
 │   ├── popup/                  # UI (popup.html / popup.css / popup.js)
-│   └── background/service-worker.js  # toolbar badge only
-├── tests/                      # Node unit tests (zero dependencies)
-└── scripts/                    # icon generator + zip packager
+│   └── background/service-worker.js
+├── tests/                      # Node unit tests
+├── store/                      # Manual CWS release notes / screenshots
+└── scripts/                    # build-content, icons, package
 ```
 
-The `src/lib/` modules are dependency-injected pure ES modules, so the entire pagination/retry/compare logic is unit-tested in Node:
-
 ```bash
-npm test          # runs node --test tests/  (requires Node >= 20)
+npm test          # builds content.bundle.js then runs node --test tests/
+npm run build     # content script bundle only
+npm run package   # zip for manual Chrome Web Store upload
 ```
 
 Regenerate icons with `npm run icons`.
@@ -136,15 +137,14 @@ Common in similar tools, and safe to add **without violating Instagram's policie
 - **Ghost/inactive follower estimate** — flag followers with no profile picture or that are private+zero-posts (read-only heuristic on data you already fetch).
 - **Pending sent requests** — list follow requests you sent that are still unanswered (Instagram exposes this for your own account).
 - **Close-friends & verified filters** — quick toggles to filter results by verified / private.
-- **Snooze / re-check reminders** — instead of daily, let the user pick weekly/monthly sync cadence.
 - **Export to JSON** and **import** to diff across devices manually.
 - **Undo buffer** — a session list of accounts you unfollowed, with a one-tap "re-follow all from this session".
 
-Deliberately **out of scope** (these break Instagram's Terms and risk bans): bulk/auto unfollow, follow, or remove-follower, auto-DM, auto-like/comment, follow/unfollow scheduling loops, buying/farming followers, or scanning accounts other than your own.
+Deliberately **out of scope** (these break Instagram's Terms and risk bans): bulk/auto unfollow, follow, or remove-follower, auto-DM, auto-like/comment, follow/unfollow scheduling loops, timed/background rescans, buying/farming followers, or scanning accounts other than your own.
 
 ## Disclaimer
 
-This is an unofficial tool, not affiliated with or endorsed by Instagram/Meta. It only reads data your own account can already see, at a human-like pace — but automated access of any kind is against Instagram's Terms of Use, so **use it at your own risk** (a very aggressive rescan loop could get your account temporarily action-blocked). Don't run scans more often than you need to.
+This is an unofficial tool, not affiliated with or endorsed by Instagram/Meta. It only reads data your own account can already see, at a human-like pace, and **only when you press Scan/Rescan** — but automated access of any kind is against Instagram's Terms of Use, so **use it at your own risk** (a very aggressive rescan loop could get your account temporarily action-blocked). Don't run scans more often than you need to.
 
 ## License
 

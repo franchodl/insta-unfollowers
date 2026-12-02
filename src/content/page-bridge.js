@@ -1,5 +1,5 @@
 /**
- * MAIN-world fetch bridge.
+ * MAIN-world friendship bridge.
  *
  * Isolated-world content scripts send fetch() with a chrome-extension Origin,
  * and Instagram's write endpoints treat that as unauthenticated (they return
@@ -8,22 +8,20 @@
  *
  * Talks to the isolated content script via window.postMessage. Only follow,
  * unfollow, and remove-follower actions are allowed — this is not a generic
- * fetch proxy.
+ * fetch proxy. Messages must carry an auth token injected by the extension
+ * into window.__iuBridgeAuth (page scripts cannot call chrome.scripting).
  *
- * Message types are versioned (V2 fetch / V5 friendship) so a stale listener
- * from an earlier extension load — which this page cannot remove — ignores
- * the new traffic.
+ * Message types are versioned (V6) so a stale listener from an earlier
+ * extension load — which this page cannot remove — ignores the new traffic.
  */
 (() => {
-  const BRIDGE_VERSION = 5;
+  const BRIDGE_VERSION = 6;
   const IG_ORIGIN = 'https://www.instagram.com';
   const IG_APP_ID = '936619743392459';
-  const PING = 'IU_PAGE_PING_V2';
-  const PONG = 'IU_PAGE_PONG_V2';
-  const FETCH = 'IU_PAGE_FETCH_V2';
-  const RESULT = 'IU_PAGE_FETCH_RESULT_V2';
-  const FRIENDSHIP = 'IU_PAGE_FRIENDSHIP_V5';
-  const FRIENDSHIP_RESULT = 'IU_PAGE_FRIENDSHIP_RESULT_V5';
+  const PING = 'IU_PAGE_PING_V6';
+  const PONG = 'IU_PAGE_PONG_V6';
+  const FRIENDSHIP = 'IU_PAGE_FRIENDSHIP_V6';
+  const FRIENDSHIP_RESULT = 'IU_PAGE_FRIENDSHIP_RESULT_V6';
 
   const FOLLOW_MUTATIONS = [
     'usePolarisFollowUserFollowMutation',
@@ -38,23 +36,14 @@
     'PolarisProfileUnfollowMutation',
   ];
 
-  function isAllowedUrl(url) {
-    try {
-      const parsed = new URL(url);
-      if (parsed.origin !== IG_ORIGIN) return false;
-      const path = parsed.pathname.replace(/\/+$/, '') + '/';
-      return (
-        /^\/api\/v1\/friendships\/(create|destroy|remove_follower|follow|unfollow)\/$/.test(path) ||
-        /^\/api\/v1\/friendships\/(create|destroy|remove_follower|follow|unfollow)\/[^/]+\/$/.test(path) ||
-        /^\/api\/v1\/web\/friendships\/[^/]+\/(follow|unfollow|remove_follower)\/$/.test(path) ||
-        /^\/web\/friendships\/[^/]+\/(follow|unfollow|remove_follower)\/$/.test(path) ||
-        /^\/api\/v1\/users\/web_profile_info\/$/.test(path) ||
-        path === '/api/graphql/' ||
-        path === '/graphql/query/'
-      );
-    } catch {
-      return false;
-    }
+  function authOk(provided) {
+    const expected = window.__iuBridgeAuth;
+    return (
+      typeof provided === 'string' &&
+      typeof expected === 'string' &&
+      provided.length > 0 &&
+      provided === expected
+    );
   }
 
   function cookie(name) {
@@ -82,23 +71,22 @@
     return null;
   }
 
-  function fillHeaders(incoming) {
-    const headers = { ...(incoming && typeof incoming === 'object' ? incoming : {}) };
-    if (!headers['x-csrftoken']) {
-      const csrf = cookie('csrftoken');
-      if (csrf) headers['x-csrftoken'] = csrf;
+  /** Build Instagram headers from page cookies/storage only — never trust postMessage. */
+  function buildHeaders() {
+    const headers = {
+      'x-ig-app-id': IG_APP_ID,
+      'x-requested-with': 'XMLHttpRequest',
+      accept: 'application/json',
+    };
+    const csrf = cookie('csrftoken');
+    if (csrf) headers['x-csrftoken'] = csrf;
+    try {
+      const claim = sessionStorage.getItem('www-claim-v2') || localStorage.getItem('www-claim-v2');
+      if (claim) headers['x-ig-www-claim'] = claim;
+    } catch {
+      // sessionStorage may be blocked
     }
-    if (!headers['x-ig-www-claim']) {
-      try {
-        const claim = sessionStorage.getItem('www-claim-v2') || localStorage.getItem('www-claim-v2');
-        if (claim) headers['x-ig-www-claim'] = claim;
-      } catch {
-        // sessionStorage may be blocked
-      }
-    }
-    if (!headers['x-instagram-ajax']) {
-      headers['x-instagram-ajax'] = rolloutHash() || '1';
-    }
+    headers['x-instagram-ajax'] = rolloutHash() || '1';
     return headers;
   }
 
@@ -429,9 +417,8 @@
     return null;
   }
 
-  async function runFriendship(action, targetId, username, incomingHeaders) {
-    const headers = fillHeaders(incomingHeaders);
-    headers['x-ig-app-id'] = headers['x-ig-app-id'] || IG_APP_ID;
+  async function runFriendship(action, targetId, username) {
+    const headers = buildHeaders();
     const id = await resolveUserId(username, targetId, headers);
     if (!/^\d{1,32}$/.test(id)) {
       return { ok: false, error: 'Missing account id — rescan and try again.' };
@@ -483,14 +470,11 @@
     };
   }
 
-  function reply(id, payload) {
-    window.postMessage({ type: RESULT, id, ...payload }, IG_ORIGIN);
-  }
-
   async function onMessage(event) {
     if (event.source !== window) return;
     const data = event.data;
     if (!data || typeof data !== 'object') return;
+    if (!authOk(data.auth)) return;
 
     if (data.type === PING && data.id) {
       window.postMessage({ type: PONG, id: data.id, version: BRIDGE_VERSION }, IG_ORIGIN);
@@ -499,7 +483,7 @@
 
     if (data.type === FRIENDSHIP && data.id) {
       try {
-        const result = await runFriendship(data.action, data.targetId, data.username, data.headers);
+        const result = await runFriendship(data.action, data.targetId, data.username);
         window.postMessage({ type: FRIENDSHIP_RESULT, id: data.id, ...result }, IG_ORIGIN);
       } catch (err) {
         window.postMessage(
@@ -512,39 +496,6 @@
           IG_ORIGIN
         );
       }
-      return;
-    }
-
-    if (data.type !== FETCH || !data.id) return;
-    if (typeof data.url !== 'string' || !isAllowedUrl(data.url)) {
-      reply(data.id, { error: 'Blocked unexpected Instagram URL.' });
-      return;
-    }
-
-    try {
-      const res = await fetch(data.url, {
-        method: data.method || 'POST',
-        headers: fillHeaders(data.headers),
-        body: data.body || undefined,
-        credentials: 'include',
-      });
-      const text = await res.text();
-      let json = null;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        json = null;
-      }
-      reply(data.id, {
-        ok: res.ok,
-        status: res.status,
-        url: res.url,
-        redirected: res.redirected,
-        text,
-        json,
-      });
-    } catch (err) {
-      reply(data.id, { error: String(err?.message ?? err) });
     }
   }
 
