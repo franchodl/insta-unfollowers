@@ -160,7 +160,10 @@ test('setFollowState unfollow POSTs to friendships/destroy with the web-client h
   assert.equal(calls[0].options.headers['x-ig-www-claim'], 'CLAIM');
   assert.equal(calls[0].options.headers['x-instagram-ajax'], '1');
   assert.equal(calls[0].options.headers['content-type'], 'application/x-www-form-urlencoded');
-  assert.equal(calls[0].options.body, 'user_id=77&container_module=profile_unfollow&radio_type=wifi-none');
+  assert.equal(
+    calls[0].options.body,
+    'user_id=77&container_module=profile&nav_chain=PolarisProfilePostsTabRoot%3AprofilePage%3A1%3Avia_cold_start&radio_type=wifi-none'
+  );
   assert.equal(calls[0].options.credentials, 'include');
 });
 
@@ -187,7 +190,7 @@ test('setFollowState requires a CSRF token and does not fire the request without
   assert.equal(called, false);
 });
 
-test('setFollowState falls back to the web unfollow endpoint when destroy returns HTML', async () => {
+test('setFollowState falls back to the api/v1/web unfollow endpoint when destroy returns HTML', async () => {
   const calls = [];
   const fetchFn = async (url) => {
     calls.push(url);

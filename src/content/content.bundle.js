@@ -77,7 +77,7 @@
 
   // src/lib/ig-api.js
   var IG_APP_ID = "936619743392459";
-  var IG_ASBD_ID = "129477";
+  var IG_ASBD_ID = "359341";
   var PAGE_SIZE = 100;
   var API_BASE = "https://www.instagram.com/api/v1";
   var IgApiError = class extends Error {

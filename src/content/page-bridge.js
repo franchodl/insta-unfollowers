@@ -18,6 +18,10 @@
   const BRIDGE_VERSION = 6;
   const IG_ORIGIN = 'https://www.instagram.com';
   const IG_APP_ID = '936619743392459';
+  // Instagram rotated this in late 2026; the old "129477" makes friendship
+  // writes answer with HTML (or 404 on the retired /web/friendships paths).
+  const IG_ASBD_ID = '359341';
+  const NAV_CHAIN = 'PolarisProfilePostsTabRoot:profilePage:1:via_cold_start';
   const PING = 'IU_PAGE_PING_V6';
   const PONG = 'IU_PAGE_PONG_V6';
   const FRIENDSHIP = 'IU_PAGE_FRIENDSHIP_V6';
@@ -35,6 +39,12 @@
     'PolarisFollowButtonUnfollowMutation',
     'PolarisProfileUnfollowMutation',
   ];
+  // Captured from instagram.com's own Follow/Unfollow buttons. Discovery still
+  // runs first; these keep unfollow working when Relay modules are not loaded.
+  const FALLBACK_MUTATIONS = {
+    unfollow: [{ name: 'usePolarisUnfollowMutation', docId: '27789106940691111' }],
+    follow: [{ name: 'usePolarisFollowMutation', docId: '26508036048874888' }],
+  };
 
   function authOk(provided) {
     const expected = window.__iuBridgeAuth;
@@ -75,6 +85,7 @@
   function buildHeaders() {
     const headers = {
       'x-ig-app-id': IG_APP_ID,
+      'x-asbd-id': IG_ASBD_ID,
       'x-requested-with': 'XMLHttpRequest',
       accept: 'application/json',
     };
@@ -88,6 +99,30 @@
     }
     headers['x-instagram-ajax'] = rolloutHash() || '1';
     return headers;
+  }
+
+  /** fb_dtsg + lsd from the live page (same tokens Instagram's GraphQL writes use). */
+  function sessionTokens() {
+    let fbDtsg = '';
+    let lsd = cookie('lsd') || '';
+    try {
+      if (typeof require === 'function') {
+        fbDtsg =
+          require('DTSGInitialData')?.token || require('DTSGInitData')?.token || fbDtsg;
+        lsd = lsd || require('LSD')?.token || '';
+      }
+    } catch {
+      // Module registry unavailable; fall through to inline JSON.
+    }
+    if (!fbDtsg) fbDtsg = findJsonToken('DTSGInitialData') || findJsonToken('DTSGInitData');
+    if (!lsd) lsd = findJsonToken('LSD');
+    return { fbDtsg, lsd };
+  }
+
+  function jazoest(fbDtsg) {
+    let sum = 0;
+    for (let i = 0; i < fbDtsg.length; i++) sum += fbDtsg.charCodeAt(i);
+    return `2${sum}`;
   }
 
   function scriptTexts() {
@@ -275,33 +310,45 @@
     return fallback;
   }
 
-  function restAttempts(action, id) {
-    const form = new URLSearchParams({
+  function friendshipForm(id, tokens) {
+    const fields = {
       user_id: id,
-      container_module: action === 'unfollow' ? 'profile_unfollow' : 'profile',
+      container_module: 'profile',
+      nav_chain: NAV_CHAIN,
       radio_type: 'wifi-none',
-    }).toString();
+    };
+    if (tokens?.fbDtsg) {
+      fields.fb_dtsg = tokens.fbDtsg;
+      fields.jazoest = jazoest(tokens.fbDtsg);
+    }
+    return new URLSearchParams(fields).toString();
+  }
+
+  function restAttempts(action, id, tokens) {
+    const form = friendshipForm(id, tokens);
     const formTarget = new URLSearchParams({
       target_user_id: id,
-      container_module: action === 'unfollow' ? 'profile_unfollow' : 'profile',
+      container_module: 'profile',
+      nav_chain: NAV_CHAIN,
       radio_type: 'wifi-none',
     }).toString();
 
     if (action === 'follow') {
       return [
-        { url: `${IG_ORIGIN}/web/friendships/${id}/follow/`, body: null, style: 'web' },
-        { url: `${IG_ORIGIN}/api/v1/web/friendships/${id}/follow/`, body: form, style: 'api' },
         { url: `${IG_ORIGIN}/api/v1/friendships/create/${id}/`, body: form, style: 'api' },
+        { url: `${IG_ORIGIN}/api/v1/web/friendships/${id}/follow/`, body: form, style: 'api' },
         { url: `${IG_ORIGIN}/api/v1/friendships/create/${id}/`, body: formTarget, style: 'api' },
         { url: `${IG_ORIGIN}/api/v1/friendships/follow/${id}/`, body: form, style: 'api' },
         { url: `${IG_ORIGIN}/api/v1/friendships/create/`, body: form, style: 'api' },
+        { url: `${IG_ORIGIN}/web/friendships/${id}/follow/`, body: null, style: 'web' },
       ];
     }
     if (action === 'unfollow') {
+      // /web/friendships/.../unfollow/ is retired (HTTP 404). destroy still works
+      // when ASBD + fb_dtsg/nav_chain match the live web client.
       return [
         { url: `${IG_ORIGIN}/api/v1/friendships/destroy/${id}/`, body: form, style: 'api' },
         { url: `${IG_ORIGIN}/api/v1/web/friendships/${id}/unfollow/`, body: form, style: 'api' },
-        { url: `${IG_ORIGIN}/web/friendships/${id}/unfollow/`, body: null, style: 'web' },
       ];
     }
     return [
@@ -374,44 +421,56 @@
   }
 
   async function tryGraphql(action, id, baseHeaders, username) {
+    if (action !== 'follow' && action !== 'unfollow') return null;
     const names = action === 'unfollow' ? UNFOLLOW_MUTATIONS : FOLLOW_MUTATIONS;
-    const found = await discoverMutation(names, username);
-    if (!found) return null;
+    const candidates = [];
+    const discovered = await discoverMutation(names, username);
+    if (discovered?.docId) candidates.push(discovered);
+    for (const fallback of FALLBACK_MUTATIONS[action] || []) {
+      if (!candidates.some((c) => c.docId === fallback.docId)) candidates.push(fallback);
+    }
+    if (!candidates.length) return null;
 
-    const lsd = cookie('lsd') || findJsonToken('LSD');
-    const dtsg = findJsonToken('DTSGInitialData') || findJsonToken('DTSGInitData');
+    const { lsd, fbDtsg } = sessionTokens();
     const variableSets = [
+      { target_user_id: id, container_module: 'profile', nav_chain: NAV_CHAIN },
       { target_user_id: id, container_module: 'profile' },
-      { user_id: id, container_module: 'profile' },
+      { user_id: id, container_module: 'profile', nav_chain: NAV_CHAIN },
       { target_user_id: id },
     ];
-    const urls = [`${IG_ORIGIN}/graphql/query`, `${IG_ORIGIN}/api/graphql`];
+    // /api/graphql is what Polaris uses today; /graphql/query is the older twin.
+    const urls = [`${IG_ORIGIN}/api/graphql`, `${IG_ORIGIN}/graphql/query`];
 
-    for (const variables of variableSets) {
-      const body = new URLSearchParams({
-        fb_api_caller_class: 'RelayModern',
-        fb_api_req_friendly_name: found.name,
-        variables: JSON.stringify(variables),
-        server_timestamps: 'true',
-        doc_id: found.docId,
-      });
-      if (lsd) body.set('lsd', lsd);
-      if (dtsg) body.set('fb_dtsg', dtsg);
-
-      const headers = {
-        ...baseHeaders,
-        'content-type': 'application/x-www-form-urlencoded',
-        'x-fb-friendly-name': found.name,
-      };
-      if (lsd) headers['x-fb-lsd'] = lsd;
-
-      for (const url of urls) {
-        const { res, json } = await postForm(url, headers, body.toString());
-        if (res.status === 429) {
-          return { ok: false, status: 429, error: 'Instagram is rate-limiting requests.' };
+    for (const found of candidates) {
+      for (const variables of variableSets) {
+        const body = new URLSearchParams({
+          fb_api_caller_class: 'RelayModern',
+          fb_api_req_friendly_name: found.name,
+          variables: JSON.stringify(variables),
+          server_timestamps: 'true',
+          doc_id: found.docId,
+        });
+        if (lsd) body.set('lsd', lsd);
+        if (fbDtsg) {
+          body.set('fb_dtsg', fbDtsg);
+          body.set('jazoest', jazoest(fbDtsg));
         }
-        const parsed = interpretSuccess(json, action);
-        if (parsed) return { ...parsed, status: res.status };
+
+        const headers = {
+          ...baseHeaders,
+          'content-type': 'application/x-www-form-urlencoded',
+          'x-fb-friendly-name': found.name,
+        };
+        if (lsd) headers['x-fb-lsd'] = lsd;
+
+        for (const url of urls) {
+          const { res, json } = await postForm(url, headers, body.toString());
+          if (res.status === 429) {
+            return { ok: false, status: 429, error: 'Instagram is rate-limiting requests.' };
+          }
+          const parsed = interpretSuccess(json, action);
+          if (parsed) return { ...parsed, status: res.status };
+        }
       }
     }
     return null;
@@ -434,8 +493,16 @@
       };
     }
 
+    // Prefer GraphQL for follow/unfollow — the legacy /web/friendships/*/unfollow/
+    // route returns HTTP 404, and destroy often needs the Polaris mutation shape.
+    if (action === 'follow' || action === 'unfollow') {
+      const gql = await tryGraphql(action, id, headers, username);
+      if (gql) return gql;
+    }
+
+    const tokens = sessionTokens();
     let lastStatus = 0;
-    for (const attempt of restAttempts(action, id)) {
+    for (const attempt of restAttempts(action, id, tokens)) {
       const reqHeaders = headersFor(attempt.style, headers);
       if (attempt.body) reqHeaders['content-type'] = 'application/x-www-form-urlencoded';
       const { res, json } = await postForm(attempt.url, reqHeaders, attempt.body);
@@ -445,11 +512,6 @@
       }
       const parsed = interpretSuccess(json, action);
       if (parsed) return { ...parsed, status: res.status };
-    }
-
-    if (action === 'follow' || action === 'unfollow') {
-      const gql = await tryGraphql(action, id, headers, username);
-      if (gql) return gql;
     }
 
     if (lastStatus === 401 || lastStatus === 403) {

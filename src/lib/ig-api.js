@@ -14,7 +14,8 @@ import { toUserRecord } from './compare.js';
 // App id Instagram's own web client sends; required by the api/v1 endpoints.
 export const IG_APP_ID = '936619743392459';
 // A near-constant the web client sends on every XHR; harmless if slightly stale.
-export const IG_ASBD_ID = '129477';
+// Rotated late 2026; stale values make friendship writes return HTML instead of JSON.
+export const IG_ASBD_ID = '359341';
 export const PAGE_SIZE = 100;
 const API_BASE = 'https://www.instagram.com/api/v1';
 
@@ -217,7 +218,6 @@ function friendshipWriteUrls(targetId, follow) {
   return [
     `${API_BASE}/friendships/destroy/${id}/`,
     `${API_BASE}/web/friendships/${id}/unfollow/`,
-    `https://www.instagram.com/web/friendships/${id}/unfollow/`,
   ];
 }
 
@@ -232,7 +232,8 @@ export async function setFollowState({
   requireCsrf(csrfToken);
   const body = new URLSearchParams({
     user_id: String(targetId),
-    container_module: follow ? 'profile' : 'profile_unfollow',
+    container_module: 'profile',
+    nav_chain: 'PolarisProfilePostsTabRoot:profilePage:1:via_cold_start',
     radio_type: 'wifi-none',
   }).toString();
   const args = { csrfToken, wwwClaim, ajaxHash, fetchFn };
