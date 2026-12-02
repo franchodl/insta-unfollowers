@@ -1,0 +1,101 @@
+{
+  "version": 2,
+  "skills": {
+    "extension-analyze": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-analyze/SKILL.md",
+      "computedHash": "2264bc021d60cef926e632438239aede7959024598cb4077f8eeeaa975a585f4",
+      "installMode": "copy"
+    },
+    "extension-assets": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-assets/SKILL.md",
+      "computedHash": "631ae03e31cfa3ae1f3c93b8cd64d8fad7abaf55aded346486d52629a86737de",
+      "installMode": "copy"
+    },
+    "extension-backend": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-backend/SKILL.md",
+      "computedHash": "6965036ad941b46a9d2fd2f78df84d7cfcbc7e40a81b67f087e5641dd4192a6c",
+      "installMode": "copy"
+    },
+    "extension-create": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-create/SKILL.md",
+      "computedHash": "9552cdc6484687d47445db7a1dec6e34ef48c399b39b6212c33f9ea85f2c7884",
+      "installMode": "copy"
+    },
+    "extension-dev": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-dev/SKILL.md",
+      "computedHash": "970d151dfc57bacdf8c249c5d69af72902c7cb796984e4ef48583d2bf33d936f",
+      "installMode": "copy"
+    },
+    "extension-manifest": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-manifest/SKILL.md",
+      "computedHash": "6d511d3aef9490694eb08d89efa2f887dc044d72a2cd8eb95bb80643b73c2fc1",
+      "installMode": "copy"
+    },
+    "extension-migration": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-migration/SKILL.md",
+      "computedHash": "0fafcc5b575a6d59ff5478bf1a67cd811f67dacd12dcb283ebc6f00d3454f35b",
+      "installMode": "copy"
+    },
+    "extension-payment": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-payment/SKILL.md",
+      "computedHash": "920f231cfd686413dc996d413a4c4b10adcae5727eb51c58adffb32c032262e6",
+      "installMode": "copy"
+    },
+    "extension-publish": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-publish/SKILL.md",
+      "computedHash": "e243c2b28536f8ef50fca062583283e4dba6a0e456168fe0062d184307f1ba15",
+      "installMode": "copy"
+    },
+    "extension-review": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-review/SKILL.md",
+      "computedHash": "894f7c6b0cbda60ab16d59b59699074c9cc3917bde1fce6bc06e321cde22ad90",
+      "installMode": "copy"
+    },
+    "extension-test": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-test/SKILL.md",
+      "computedHash": "34694e3b70526f7a5d297929156a71fb35ab02f9d90796070cfee8f48c5591a3",
+      "installMode": "copy"
+    },
+    "extension-ui": {
+      "source": "quangpl/browser-extension-skills",
+      "commit": "249886cf8137086792b6c3a5a2f7adce117a9f8d",
+      "sourceType": "github",
+      "skillPath": "skills/extension-ui/SKILL.md",
+      "computedHash": "04c45266a35a0ec7516e7d587753e69a839f6cc467dd5bb2b1f019de5888c30f",
+      "installMode": "copy"
+    }
+  }
+}
