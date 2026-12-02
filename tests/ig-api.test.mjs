@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   IG_APP_ID,
+  POLARIS,
   IgApiError,
   getCookie,
   fetchFollowListPage,
@@ -75,6 +76,7 @@ test('fetchFollowListPage builds the right URL and headers', async () => {
     kind: 'followers',
     csrfToken: 'CSRF',
     fetchFn,
+    preferGraphql: false,
   });
   const { url, options } = fetchFn.calls[0];
   assert.ok(url.startsWith('https://www.instagram.com/api/v1/friendships/42/followers/?'));
@@ -90,7 +92,13 @@ test('fetchFollowListPage builds the right URL and headers', async () => {
 
 test('fetchFollowListPage passes max_id and omits search_surface for following', async () => {
   const fetchFn = fetchQueue([jsonResponse(pageBody([], undefined))]);
-  const page = await fetchFollowListPage({ userId: '42', kind: 'following', maxId: 'M1', fetchFn });
+  const page = await fetchFollowListPage({
+    userId: '42',
+    kind: 'following',
+    maxId: 'M1',
+    fetchFn,
+    preferGraphql: false,
+  });
   const { url } = fetchFn.calls[0];
   assert.ok(url.includes('/following/'));
   assert.ok(url.includes('max_id=M1'));
@@ -99,9 +107,10 @@ test('fetchFollowListPage passes max_id and omits search_surface for following',
 });
 
 test('fetchFollowListPage rejects unknown kinds', async () => {
-  await assert.rejects(fetchFollowListPage({ userId: '1', kind: 'friends', fetchFn: fetchQueue([]) }), {
-    code: 'bad_kind',
-  });
+  await assert.rejects(
+    fetchFollowListPage({ userId: '1', kind: 'friends', fetchFn: fetchQueue([]), preferGraphql: false }),
+    { code: 'bad_kind' }
+  );
 });
 
 test('fetchFollowListPage maps HTTP statuses to typed errors', async () => {
@@ -114,7 +123,7 @@ test('fetchFollowListPage maps HTTP statuses to typed errors', async () => {
   ]) {
     const fetchFn = fetchQueue([jsonResponse({}, { status })]);
     try {
-      await fetchFollowListPage({ userId: '1', kind: 'followers', fetchFn });
+      await fetchFollowListPage({ userId: '1', kind: 'followers', fetchFn, preferGraphql: false });
       assert.fail(`expected HTTP ${status} to throw`);
     } catch (err) {
       assert.ok(err instanceof IgApiError, `HTTP ${status} should be IgApiError`);
@@ -126,12 +135,22 @@ test('fetchFollowListPage maps HTTP statuses to typed errors', async () => {
 
 test('fetchFollowListPage rejects unexpected body shapes', async () => {
   await assert.rejects(
-    fetchFollowListPage({ userId: '1', kind: 'followers', fetchFn: fetchQueue([jsonResponse({ status: 'fail' })]) }),
+    fetchFollowListPage({
+      userId: '1',
+      kind: 'followers',
+      fetchFn: fetchQueue([jsonResponse({ status: 'fail' })]),
+      preferGraphql: false,
+    }),
     { code: 'bad_body' }
   );
   const nonJson = { ok: true, status: 200, json: async () => { throw new Error('nope'); } };
   await assert.rejects(
-    fetchFollowListPage({ userId: '1', kind: 'followers', fetchFn: fetchQueue([nonJson]) }),
+    fetchFollowListPage({
+      userId: '1',
+      kind: 'followers',
+      fetchFn: fetchQueue([nonJson]),
+      preferGraphql: false,
+    }),
     { code: 'bad_body' }
   );
 });
@@ -142,15 +161,20 @@ test('fetchUserInfo maps profile fields', async () => {
   const fetchFn = fetchQueue([
     jsonResponse({ user: { username: 'alice', follower_count: 10, following_count: 20 } }),
   ]);
-  const info = await fetchUserInfo({ userId: '42', fetchFn });
+  const info = await fetchUserInfo({ userId: '42', fetchFn, preferGraphql: false });
   assert.deepEqual(info, { username: 'alice', followerCount: 10, followingCount: 20 });
   assert.ok(fetchFn.calls[0].url.includes('/users/42/info/'));
 });
 
 test('fetchUserInfo throws on auth failures', async () => {
-  await assert.rejects(fetchUserInfo({ userId: '42', fetchFn: fetchQueue([jsonResponse({}, { status: 403 })]) }), {
-    code: 'auth',
-  });
+  await assert.rejects(
+    fetchUserInfo({
+      userId: '42',
+      fetchFn: fetchQueue([jsonResponse({}, { status: 403 })]),
+      preferGraphql: false,
+    }),
+    { code: 'auth' }
+  );
 });
 
 /* ---------- fetchAllFollows ---------- */
@@ -172,6 +196,7 @@ test('fetchAllFollows paginates through cursors and delays between pages', async
     minDelayMs: 900,
     maxDelayMs: 2200,
     onProgress: (p) => progress.push(p),
+    preferGraphql: false,
   });
   assert.deepEqual(users.map((u) => u.pk), ['1', '2', '3', '4']);
   assert.equal(fetchFn.calls.length, 3);
@@ -187,7 +212,9 @@ test('fetchAllFollows dedupes users repeated across pages', async () => {
     jsonResponse(pageBody([rawUser(1), rawUser(2)], 'A')),
     jsonResponse(pageBody([rawUser(2), rawUser(3)], undefined)),
   ]);
-  const users = await fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay() });
+  const users = await fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay(),
+    preferGraphql: false,
+  });
   assert.deepEqual(users.map((u) => u.pk), ['1', '2', '3']);
 });
 
@@ -206,6 +233,7 @@ test('fetchAllFollows retries rate limits with exponential backoff', async () =>
     delayFn,
     retryBaseMs: 1000,
     onProgress: (p) => progress.push(p),
+    preferGraphql: false,
   });
   assert.equal(users.length, 1);
   assert.equal(fetchFn.calls.length, 3);
@@ -219,7 +247,9 @@ test('fetchAllFollows gives up after maxRetries', async () => {
     jsonResponse({}, { status: 429 }),
   ]);
   await assert.rejects(
-    fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay(), maxRetries: 1, retryBaseMs: 1 }),
+    fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay(), maxRetries: 1, retryBaseMs: 1,
+    preferGraphql: false,
+  }),
     { code: 'rate_limit' }
   );
   assert.equal(fetchFn.calls.length, 2); // initial + 1 retry
@@ -228,7 +258,9 @@ test('fetchAllFollows gives up after maxRetries', async () => {
 test('fetchAllFollows does not retry non-retriable errors', async () => {
   const fetchFn = fetchQueue([jsonResponse({}, { status: 401 })]);
   await assert.rejects(
-    fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay() }),
+    fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay(),
+    preferGraphql: false,
+  }),
     { code: 'auth' }
   );
   assert.equal(fetchFn.calls.length, 1);
@@ -237,7 +269,9 @@ test('fetchAllFollows does not retry non-retriable errors', async () => {
 test('fetchAllFollows honours cancellation before any request', async () => {
   const fetchFn = fetchQueue([]);
   await assert.rejects(
-    fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay(), isCancelled: () => true }),
+    fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay(), isCancelled: () => true,
+    preferGraphql: false,
+  }),
     { code: 'cancelled' }
   );
   assert.equal(fetchFn.calls.length, 0);
@@ -249,7 +283,9 @@ test('fetchAllFollows stops when Instagram repeats a cursor', async () => {
     jsonResponse(pageBody([rawUser(2)], 'X')),
     jsonResponse(pageBody([rawUser(3)], 'X')), // must never be requested
   ]);
-  const users = await fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay() });
+  const users = await fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay(),
+    preferGraphql: false,
+  });
   assert.equal(fetchFn.calls.length, 2);
   assert.deepEqual(users.map((u) => u.pk), ['1', '2']);
 });
@@ -266,6 +302,7 @@ test('fetchAllFollows respects the maxPages safety cap', async () => {
     fetchFn,
     delayFn: noDelay(),
     maxPages: 2,
+    preferGraphql: false,
   });
   assert.equal(fetchFn.calls.length, 2);
   assert.equal(users.length, 2);
@@ -273,6 +310,69 @@ test('fetchAllFollows respects the maxPages safety cap', async () => {
 
 test('fetchAllFollows skips records without a pk', async () => {
   const fetchFn = fetchQueue([jsonResponse(pageBody([rawUser(1), { username: 'ghost' }], undefined))]);
-  const users = await fetchAllFollows({ userId: '42', kind: 'followers', fetchFn, delayFn: noDelay() });
+  const users = await fetchAllFollows({
+    userId: '42',
+    kind: 'followers',
+    fetchFn,
+    delayFn: noDelay(),
+    preferGraphql: false,
+  });
   assert.deepEqual(users.map((u) => u.username), ['user1']);
+});
+
+/* ---------- Polaris GraphQL ---------- */
+
+test('fetchFollowListPage prefers Polaris GraphQL and parses connection edges', async () => {
+  const fetchFn = fetchQueue([
+    jsonResponse({
+      data: {
+        xdt_api__v1__friendships__followers__connection: {
+          edges: [{ node: rawUser(9, 'zoe') }],
+          page_info: { has_next_page: true, end_cursor: 'GQL1' },
+        },
+      },
+    }),
+  ]);
+  const page = await fetchFollowListPage({
+    userId: '42',
+    kind: 'followers',
+    csrfToken: 'CSRF',
+    fetchFn,
+  });
+  assert.equal(page.users[0].username, 'zoe');
+  assert.equal(page.nextMaxId, 'GQL1');
+  assert.ok(fetchFn.calls[0].url.includes('/api/graphql'));
+  assert.match(fetchFn.calls[0].options.body, new RegExp(POLARIS.followList.docId));
+  assert.match(fetchFn.calls[0].options.body, /usePolarisGetFollowListQuery/);
+  assert.equal(fetchFn.calls[0].options.headers['x-fb-friendly-name'], POLARIS.followList.name);
+});
+
+test('fetchFollowListPage falls back to REST when GraphQL returns a bad shape', async () => {
+  const fetchFn = fetchQueue([
+    // First Polaris URL returns JSON without a follow-list connection.
+    jsonResponse({ data: {} }),
+    jsonResponse(pageBody([rawUser(3, 'mia')], undefined)),
+  ]);
+  const page = await fetchFollowListPage({
+    userId: '42',
+    kind: 'following',
+    fetchFn,
+  });
+  assert.equal(page.users[0].username, 'mia');
+  assert.ok(fetchFn.calls[0].url.includes('/api/graphql'));
+  assert.ok(fetchFn.calls[1].url.includes('/api/v1/friendships/42/following/'));
+});
+
+test('fetchUserInfo prefers Polaris GraphQL profile query', async () => {
+  const fetchFn = fetchQueue([
+    jsonResponse({
+      data: {
+        user: { username: 'alice', follower_count: 11, following_count: 22 },
+      },
+    }),
+  ]);
+  const info = await fetchUserInfo({ userId: '42', csrfToken: 'CSRF', fetchFn });
+  assert.deepEqual(info, { username: 'alice', followerCount: 11, followingCount: 22 });
+  assert.ok(fetchFn.calls[0].url.includes('/api/graphql'));
+  assert.match(fetchFn.calls[0].options.body, new RegExp(POLARIS.profile.docId));
 });

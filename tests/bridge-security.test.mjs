@@ -69,16 +69,21 @@ describe('legacy FETCH surface removed', () => {
   });
 });
 
-describe('unfollow uses current Instagram web surface', () => {
-  it('page-bridge prefers GraphQL with a known Polaris unfollow doc_id', async () => {
+describe('Polaris GraphQL friendship writes', () => {
+  it('page-bridge covers follow, unfollow, and remove via GraphQL', async () => {
     const { readFile } = await import('node:fs/promises');
     const src = await readFile(new URL('../src/content/page-bridge.js', import.meta.url), 'utf8');
     assert.match(src, /usePolarisUnfollowMutation/);
+    assert.match(src, /usePolarisFollowMutation/);
+    assert.match(src, /usePolarisRemoveFollowerMutation|usePolarisFollowListRemoveFollowerMutation/);
     assert.match(src, /27789106940691111/);
+    assert.match(src, /26508036048874888/);
     assert.match(src, /x-asbd-id/);
     assert.match(src, /359341/);
     assert.match(src, /nav_chain/);
-    // Retired route (no /api/v1 prefix) must stay gone — it is the 404 the user sees.
+    // Retired /web/friendships routes (no /api/v1 prefix) must stay gone.
     assert.equal(src.includes('${IG_ORIGIN}/web/friendships/${id}/unfollow/'), false);
+    assert.equal(src.includes('${IG_ORIGIN}/web/friendships/${id}/follow/'), false);
+    assert.equal(src.includes('${IG_ORIGIN}/web/friendships/${id}/remove_follower/'), false);
   });
 });

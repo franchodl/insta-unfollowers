@@ -39,12 +39,27 @@
     'PolarisFollowButtonUnfollowMutation',
     'PolarisProfileUnfollowMutation',
   ];
+  const REMOVE_MUTATIONS = [
+    'usePolarisFollowListRemoveFollowerMutation',
+    'usePolarisRemoveFollowerMutation',
+    'PolarisFollowListRemoveFollowerMutation',
+    'PolarisProfileRemoveFollowerMutation',
+  ];
   // Captured from instagram.com's own Follow/Unfollow buttons. Discovery still
-  // runs first; these keep unfollow working when Relay modules are not loaded.
+  // runs first; these keep writes working when Relay modules are not loaded.
   const FALLBACK_MUTATIONS = {
     unfollow: [{ name: 'usePolarisUnfollowMutation', docId: '27789106940691111' }],
     follow: [{ name: 'usePolarisFollowMutation', docId: '26508036048874888' }],
+    // Remove-follower has no stable published doc_id yet — discovery only.
+    remove: [],
   };
+
+  function mutationNamesFor(action) {
+    if (action === 'unfollow') return UNFOLLOW_MUTATIONS;
+    if (action === 'follow') return FOLLOW_MUTATIONS;
+    if (action === 'remove') return REMOVE_MUTATIONS;
+    return [];
+  }
 
   function authOk(provided) {
     const expected = window.__iuBridgeAuth;
@@ -340,7 +355,6 @@
         { url: `${IG_ORIGIN}/api/v1/friendships/create/${id}/`, body: formTarget, style: 'api' },
         { url: `${IG_ORIGIN}/api/v1/friendships/follow/${id}/`, body: form, style: 'api' },
         { url: `${IG_ORIGIN}/api/v1/friendships/create/`, body: form, style: 'api' },
-        { url: `${IG_ORIGIN}/web/friendships/${id}/follow/`, body: null, style: 'web' },
       ];
     }
     if (action === 'unfollow') {
@@ -351,10 +365,10 @@
         { url: `${IG_ORIGIN}/api/v1/web/friendships/${id}/unfollow/`, body: form, style: 'api' },
       ];
     }
+    // /web/friendships/.../remove_follower/ is retired like unfollow.
     return [
       { url: `${IG_ORIGIN}/api/v1/friendships/remove_follower/${id}/`, body: form, style: 'api' },
       { url: `${IG_ORIGIN}/api/v1/web/friendships/${id}/remove_follower/`, body: form, style: 'api' },
-      { url: `${IG_ORIGIN}/web/friendships/${id}/remove_follower/`, body: null, style: 'web' },
     ];
   }
 
@@ -421,8 +435,8 @@
   }
 
   async function tryGraphql(action, id, baseHeaders, username) {
-    if (action !== 'follow' && action !== 'unfollow') return null;
-    const names = action === 'unfollow' ? UNFOLLOW_MUTATIONS : FOLLOW_MUTATIONS;
+    if (action !== 'follow' && action !== 'unfollow' && action !== 'remove') return null;
+    const names = mutationNamesFor(action);
     const candidates = [];
     const discovered = await discoverMutation(names, username);
     if (discovered?.docId) candidates.push(discovered);
@@ -493,12 +507,10 @@
       };
     }
 
-    // Prefer GraphQL for follow/unfollow — the legacy /web/friendships/*/unfollow/
-    // route returns HTTP 404, and destroy often needs the Polaris mutation shape.
-    if (action === 'follow' || action === 'unfollow') {
-      const gql = await tryGraphql(action, id, headers, username);
-      if (gql) return gql;
-    }
+    // Prefer Polaris GraphQL for all friendship writes — legacy /web/friendships/*
+    // routes return HTTP 404.
+    const gql = await tryGraphql(action, id, headers, username);
+    if (gql) return gql;
 
     const tokens = sessionTokens();
     let lastStatus = 0;

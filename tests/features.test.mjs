@@ -305,21 +305,26 @@ test('removeFollower POSTs to friendships/remove_follower with the web-client he
   assert.equal(calls[0].options.headers['x-requested-with'], 'XMLHttpRequest');
   assert.equal(calls[0].options.headers['x-ig-www-claim'], 'CLAIM');
   assert.equal(calls[0].options.headers['x-instagram-ajax'], '1');
-  assert.equal(calls[0].options.body, 'user_id=77&container_module=profile&radio_type=wifi-none');
+  assert.equal(
+    calls[0].options.body,
+    'user_id=77&container_module=profile&nav_chain=PolarisProfilePostsTabRoot%3AprofilePage%3A1%3Avia_cold_start&radio_type=wifi-none'
+  );
   assert.equal(calls[0].options.credentials, 'include');
 });
 
-test('removeFollower falls back to the web endpoint when the v1 call returns HTML', async () => {
+test('removeFollower falls back to the api/v1/web endpoint when the v1 call returns HTML', async () => {
   const calls = [];
   const fetchFn = async (url) => {
     calls.push(url);
-    if (url.includes('/api/v1/')) return htmlResponse('<!DOCTYPE html><html><body>Log in</body></html>');
+    if (url.includes('/friendships/remove_follower/')) {
+      return htmlResponse('<!DOCTYPE html><html><body>Log in</body></html>');
+    }
     return jsonResponse({ status: 'ok' });
   };
   const result = await removeFollower({ targetId: '1', csrfToken: 'CSRF', fetchFn });
   assert.equal(result.removed, true);
   assert.equal(calls[0], 'https://www.instagram.com/api/v1/friendships/remove_follower/1/');
-  assert.equal(calls[1], 'https://www.instagram.com/web/friendships/1/remove_follower/');
+  assert.equal(calls[1], 'https://www.instagram.com/api/v1/web/friendships/1/remove_follower/');
 });
 
 test('removeFollower requires a CSRF token and does not fire the request without one', async () => {

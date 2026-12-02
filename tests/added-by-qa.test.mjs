@@ -67,7 +67,8 @@ test('fetchAllFollows honours cancellation between pages', async () => {
         cancelled = true; // cancel as soon as the first page lands
       },
       isCancelled: () => cancelled,
-    }),
+    preferGraphql: false,
+  }),
     { code: 'cancelled' }
   );
   assert.equal(fetchFn.calls.length, 1, 'no request after cancellation');
@@ -91,7 +92,8 @@ test('fetchAllFollows honours cancellation during a retry backoff', async () => 
       delayFn,
       retryBaseMs: 1,
       isCancelled: () => cancelled,
-    }),
+    preferGraphql: false,
+  }),
     { code: 'cancelled' }
   );
   assert.equal(fetchFn.calls.length, 1, 'cancelled backoff must not retry the request');
@@ -111,6 +113,7 @@ test('fetchAllFollows retries retriable HTTP 5xx errors', async () => {
     fetchFn,
     delayFn,
     retryBaseMs: 250,
+    preferGraphql: false,
   });
   assert.deepEqual(users.map((u) => u.pk), ['1']);
   assert.equal(fetchFn.calls.length, 2);
@@ -137,6 +140,7 @@ test('fetchAllFollows retry budget resets on each page', async () => {
     minDelayMs: 900,
     maxDelayMs: 900,
     randomFn: () => 0,
+    preferGraphql: false,
   });
   assert.deepEqual(users.map((u) => u.pk), ['1', '2']);
   assert.equal(fetchFn.calls.length, 4);
@@ -160,6 +164,7 @@ test('fetchAllFollows spreads the between-page delay across [min, max)', async (
     minDelayMs: 900,
     maxDelayMs: 2200,
     randomFn: () => 0.5,
+    preferGraphql: false,
   });
   assert.deepEqual(delayFn.calls, [900 + Math.floor(0.5 * (2200 - 900))]); // 1550
 });
@@ -168,19 +173,25 @@ test('fetchAllFollows spreads the between-page delay across [min, max)', async (
 
 test('fetchFollowListPage forwards a custom pageSize as count', async () => {
   const fetchFn = fetchQueue([jsonResponse(pageBody([], undefined))]);
-  await fetchFollowListPage({ userId: '42', kind: 'following', pageSize: 25, fetchFn });
+  await fetchFollowListPage({ userId: '42', kind: 'following', pageSize: 25, fetchFn ,
+    preferGraphql: false,
+  });
   assert.ok(fetchFn.calls[0].url.includes('count=25'));
 });
 
 test('fetchFollowListPage omits the csrf header when no token is given', async () => {
   const fetchFn = fetchQueue([jsonResponse(pageBody([], undefined))]);
-  await fetchFollowListPage({ userId: '42', kind: 'following', fetchFn });
+  await fetchFollowListPage({ userId: '42', kind: 'following', fetchFn ,
+    preferGraphql: false,
+  });
   assert.ok(!('x-csrftoken' in fetchFn.calls[0].options.headers));
 });
 
 test('fetchUserInfo tolerates a body without a user object', async () => {
   const fetchFn = fetchQueue([jsonResponse({})]);
-  const info = await fetchUserInfo({ userId: '42', fetchFn });
+  const info = await fetchUserInfo({ userId: '42', fetchFn ,
+    preferGraphql: false,
+  });
   assert.deepEqual(info, { username: null, followerCount: null, followingCount: null });
 });
 

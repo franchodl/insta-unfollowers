@@ -79,7 +79,15 @@
   var IG_APP_ID = "936619743392459";
   var IG_ASBD_ID = "359341";
   var PAGE_SIZE = 100;
+  var GRAPHQL_PAGE_SIZE = 50;
   var API_BASE = "https://www.instagram.com/api/v1";
+  var IG_ORIGIN = "https://www.instagram.com";
+  var POLARIS = Object.freeze({
+    followList: { name: "usePolarisGetFollowListQuery", docId: "40819242737691319" },
+    profile: { name: "PolarisProfilePageContentQuery", docId: "28036671149327607" },
+    follow: { name: "usePolarisFollowMutation", docId: "26508036048874888" },
+    unfollow: { name: "usePolarisUnfollowMutation", docId: "27789106940691111" }
+  });
   var IgApiError = class extends Error {
     constructor(message, { status = null, code = "ig_api", retriable = false } = {}) {
       super(message);
@@ -120,6 +128,77 @@
     if (wwwClaim) headers["x-ig-www-claim"] = wwwClaim;
     if (ajaxHash) headers["x-instagram-ajax"] = ajaxHash;
     return headers;
+  }
+  function readInlineToken(label) {
+    if (typeof document === "undefined") return "";
+    try {
+      const re = new RegExp(
+        `"${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^\\]]{0,240}"token"\\s*:\\s*"([^"]+)"`
+      );
+      for (const node of document.querySelectorAll("script")) {
+        const text = node.textContent;
+        if (!text || !text.includes(label)) continue;
+        const match = text.match(re);
+        if (match) return match[1];
+      }
+    } catch {
+    }
+    return "";
+  }
+  function pageSessionTokens() {
+    const lsd = getCookie("lsd") || readInlineToken("LSD");
+    const fbDtsg = readInlineToken("DTSGInitialData") || readInlineToken("DTSGInitData");
+    return { lsd: lsd || "", fbDtsg: fbDtsg || "" };
+  }
+  function jazoest(fbDtsg) {
+    let sum = 0;
+    for (let i = 0; i < fbDtsg.length; i++) sum += fbDtsg.charCodeAt(i);
+    return `2${sum}`;
+  }
+  async function postPolarisGraphql({
+    friendlyName,
+    docId,
+    variables,
+    csrfToken = null,
+    fetchFn = globalThis.fetch
+  }) {
+    const { lsd, fbDtsg } = pageSessionTokens();
+    const body = new URLSearchParams({
+      fb_api_caller_class: "RelayModern",
+      fb_api_req_friendly_name: friendlyName,
+      variables: JSON.stringify(variables),
+      server_timestamps: "true",
+      doc_id: docId
+    });
+    if (lsd) body.set("lsd", lsd);
+    if (fbDtsg) {
+      body.set("fb_dtsg", fbDtsg);
+      body.set("jazoest", jazoest(fbDtsg));
+    }
+    const headers = {
+      ...buildHeaders(csrfToken),
+      "content-type": "application/x-www-form-urlencoded",
+      "x-fb-friendly-name": friendlyName
+    };
+    if (lsd) headers["x-fb-lsd"] = lsd;
+    const urls = [`${IG_ORIGIN}/api/graphql`, `${IG_ORIGIN}/graphql/query`];
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        const res = await fetchFn(url, {
+          method: "POST",
+          headers,
+          body: body.toString(),
+          credentials: "include"
+        });
+        throwForStatus(res);
+        return await parseJson(res);
+      } catch (err) {
+        lastErr = err;
+        if (err instanceof IgApiError && err.code === "rate_limit") throw err;
+      }
+    }
+    throw lastErr ?? new IgApiError("Polaris GraphQL request failed.", { code: "http" });
   }
   function throwForStatus(res) {
     if (res.status === 401 || res.status === 403) {
@@ -167,7 +246,49 @@
       throw new IgApiError("Instagram returned a non-JSON response.", { code: "bad_body" });
     }
   }
-  async function fetchFollowListPage({
+  function parseFollowListGraphql(body, kind) {
+    if (!body || typeof body !== "object") return null;
+    if (Array.isArray(body.errors) && body.errors.length) return null;
+    const followingConn = body?.data?.xdt_api__v1__friendships__following__connection;
+    const followersConn = body?.data?.xdt_api__v1__friendships__followers__connection;
+    const conn = kind === "following" ? followingConn || followersConn : followersConn || followingConn;
+    if (!conn || !Array.isArray(conn.edges)) return null;
+    const users = conn.edges.map((edge) => edge?.node).filter(Boolean);
+    const nextMaxId = conn.page_info?.has_next_page && conn.page_info?.end_cursor ? String(conn.page_info.end_cursor) : null;
+    return { users, nextMaxId };
+  }
+  async function fetchFollowListPageGraphql({
+    userId,
+    kind,
+    maxId = null,
+    pageSize = GRAPHQL_PAGE_SIZE,
+    csrfToken = null,
+    fetchFn = globalThis.fetch
+  }) {
+    const body = await postPolarisGraphql({
+      friendlyName: POLARIS.followList.name,
+      docId: POLARIS.followList.docId,
+      variables: {
+        after: maxId || null,
+        before: null,
+        first: pageSize,
+        isFollowerList: kind === "followers",
+        last: null,
+        query: "",
+        userID: String(userId)
+      },
+      csrfToken,
+      fetchFn
+    });
+    const parsed = parseFollowListGraphql(body, kind);
+    if (!parsed) {
+      throw new IgApiError("Unexpected GraphQL follow-list shape from Instagram.", {
+        code: "bad_body"
+      });
+    }
+    return parsed;
+  }
+  async function fetchFollowListPageRest({
     userId,
     kind,
     maxId = null,
@@ -175,9 +296,6 @@
     csrfToken = null,
     fetchFn = globalThis.fetch
   }) {
-    if (kind !== "followers" && kind !== "following") {
-      throw new IgApiError(`Unknown follow list kind: ${kind}`, { code: "bad_kind" });
-    }
     const params = new URLSearchParams({ count: String(pageSize) });
     if (maxId) params.set("max_id", maxId);
     if (kind === "followers") params.set("search_surface", "follow_list_page");
@@ -192,7 +310,70 @@
     }
     return { users: body.users, nextMaxId: body.next_max_id ?? null };
   }
-  async function fetchUserInfo({ userId, csrfToken = null, fetchFn = globalThis.fetch }) {
+  async function fetchFollowListPage({
+    userId,
+    kind,
+    maxId = null,
+    pageSize = PAGE_SIZE,
+    csrfToken = null,
+    fetchFn = globalThis.fetch,
+    preferGraphql = true
+  }) {
+    if (kind !== "followers" && kind !== "following") {
+      throw new IgApiError(`Unknown follow list kind: ${kind}`, { code: "bad_kind" });
+    }
+    const restArgs = { userId, kind, maxId, pageSize, csrfToken, fetchFn };
+    if (!preferGraphql) return fetchFollowListPageRest(restArgs);
+    try {
+      return await fetchFollowListPageGraphql({
+        userId,
+        kind,
+        maxId,
+        // Cap GraphQL pages; Polaris typically serves ~20–50 users per page.
+        pageSize: Math.min(pageSize, GRAPHQL_PAGE_SIZE),
+        csrfToken,
+        fetchFn
+      });
+    } catch (err) {
+      if (err instanceof IgApiError && err.code === "rate_limit") throw err;
+      if (err instanceof IgApiError && err.code === "bad_kind") throw err;
+    }
+    return fetchFollowListPageRest(restArgs);
+  }
+  function parseUserInfoGraphql(body) {
+    const u = body?.data?.user;
+    if (!u || typeof u !== "object") return null;
+    const followerCount = typeof u.follower_count === "number" ? u.follower_count : typeof u.edge_followed_by?.count === "number" ? u.edge_followed_by.count : null;
+    const followingCount = typeof u.following_count === "number" ? u.following_count : typeof u.edge_follow?.count === "number" ? u.edge_follow.count : null;
+    return {
+      username: u.username ?? null,
+      followerCount,
+      followingCount
+    };
+  }
+  async function fetchUserInfoGraphql({ userId, csrfToken = null, fetchFn = globalThis.fetch }) {
+    const body = await postPolarisGraphql({
+      friendlyName: POLARIS.profile.name,
+      docId: POLARIS.profile.docId,
+      variables: {
+        enable_integrity_filters: true,
+        id: String(userId),
+        __relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider: true,
+        __relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider: false,
+        __relay_internal__pv__PolarisWebSchoolsEnabledrelayprovider: false,
+        __relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider: true,
+        __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false
+      },
+      csrfToken,
+      fetchFn
+    });
+    const parsed = parseUserInfoGraphql(body);
+    if (!parsed) {
+      throw new IgApiError("Unexpected GraphQL profile shape from Instagram.", { code: "bad_body" });
+    }
+    return parsed;
+  }
+  async function fetchUserInfoRest({ userId, csrfToken = null, fetchFn = globalThis.fetch }) {
     const res = await fetchFn(`${API_BASE}/users/${userId}/info/`, {
       headers: buildHeaders(csrfToken),
       credentials: "include"
@@ -205,6 +386,21 @@
       followerCount: u.follower_count ?? null,
       followingCount: u.following_count ?? null
     };
+  }
+  async function fetchUserInfo({
+    userId,
+    csrfToken = null,
+    fetchFn = globalThis.fetch,
+    preferGraphql = true
+  }) {
+    if (preferGraphql) {
+      try {
+        return await fetchUserInfoGraphql({ userId, csrfToken, fetchFn });
+      } catch (err) {
+        if (err instanceof IgApiError && err.code === "rate_limit") throw err;
+      }
+    }
+    return fetchUserInfoRest({ userId, csrfToken, fetchFn });
   }
   async function fetchAllFollows({
     userId,
@@ -221,7 +417,8 @@
     maxDelayMs = 2200,
     maxRetries = 4,
     retryBaseMs = 5e3,
-    maxPages = 800
+    maxPages = 800,
+    preferGraphql = true
   }) {
     const users = /* @__PURE__ */ new Map();
     const seenCursors = /* @__PURE__ */ new Set();
@@ -232,7 +429,15 @@
       let result;
       for (let attempt = 0; ; attempt++) {
         try {
-          result = await fetchFollowListPage({ userId, kind, maxId, pageSize, csrfToken, fetchFn });
+          result = await fetchFollowListPage({
+            userId,
+            kind,
+            maxId,
+            pageSize,
+            csrfToken,
+            fetchFn,
+            preferGraphql
+          });
           break;
         } catch (err) {
           const retriable = err instanceof IgApiError && err.retriable;
